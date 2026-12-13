@@ -1,0 +1,95 @@
+﻿services:
+  db:
+    image: postgres:16-alpine
+    container_name: parkups-db
+    env_file:
+      - .env
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-parkups}
+      POSTGRES_USER: ${POSTGRES_USER:-parkups_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-parkups_secret_2026}
+    ports:
+      - "${DB_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    networks:
+      - parkups-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-parkups_user} -d ${POSTGRES_DB:-parkups}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  central:
+    build:
+      context: .
+      dockerfile: central/Dockerfile
+    container_name: parkups-central
+    env_file:
+      - .env
+    ports:
+      - "${PORT_ADMIN:-5001}:${PORT_ADMIN:-5001}/tcp"
+      - "${PORT_UDP:-6000}:${PORT_UDP:-6000}/udp"
+    expose:
+      - "${PORT_TCP:-5000}"
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - parkups-net
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os, socket; s=socket.create_connection(('127.0.0.1', int(os.getenv('PORT_TCP', '5000'))), timeout=2); s.close()"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  garita:
+    build:
+      context: .
+      dockerfile: garita/Dockerfile
+    env_file:
+      - .env
+    depends_on:
+      central:
+        condition: service_healthy
+    networks:
+      - parkups-net
+    restart: unless-stopped
+
+  panel:
+    build:
+      context: .
+      dockerfile: panel/Dockerfile
+    container_name: parkups-panel
+    env_file:
+      - .env
+    depends_on:
+      central:
+        condition: service_healthy
+    networks:
+      - parkups-net
+    restart: unless-stopped
+
+  admin:
+    build:
+      context: .
+      dockerfile: admin/Dockerfile
+    env_file:
+      - .env
+    profiles:
+      - tools
+    depends_on:
+      central:
+        condition: service_healthy
+    networks:
+      - parkups-net
+
+networks:
+  parkups-net:
+    driver: bridge
+
+volumes:
+  pgdata:
